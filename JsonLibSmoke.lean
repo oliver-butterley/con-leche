@@ -113,5 +113,3 @@ def main (args : List String) : IO Unit := do
     IO.println s!"{arg}: {n} lines agree"
 
 end JsonLibSmoke
-
-def main (args : List String) : IO Unit := JsonLibSmoke.main args

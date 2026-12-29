@@ -221,4 +221,18 @@ precompileModules = true
 # The con-leche/JsonLib line-decoder equivalence smoke harness.
 [[lean_exe]]
 name = "json-lib-smoke"
-root = "JsonLibSmoke"
+root = "JsonLibSmokeMain"
+
+[[lean_lib]]
+name = "JsonLibBenchLib"
+roots = ["JsonLibBench"]
+
+[[lean_lib]]
+name = "JsonLibSmokeLib"
+roots = ["JsonLibSmoke"]
+
+# Explicitly empirical whole-checker comparison path; the verified
+# `con-leche` executable continues to use its proved scanner.
+[[lean_exe]]
+name = "json-lib-bench"
+root = "JsonLibBenchMain"
