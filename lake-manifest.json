@@ -1,6 +1,16 @@
-{"version": "1.2.0",
+{"version": "1.3.0",
  "packagesDir": ".lake/packages",
- "packages": [],
+ "packages":
+ [{"url": "https://github.com/faenuccio/lean_json_verif",
+   "type": "git",
+   "subDir": "json_lib",
+   "scope": "",
+   "rev": "3a523ee43cced67caed770b4a14da189986fb833",
+   "name": "JsonLib",
+   "manifestFile": "lake-manifest.json",
+   "inputRev": "3a523ee43cced67caed770b4a14da189986fb833",
+   "inherited": false,
+   "configFile": "lakefile.lean"}],
  "name": "«con-leche»",
  "lakeDir": ".lake",
  "fixedToolchain": false}
