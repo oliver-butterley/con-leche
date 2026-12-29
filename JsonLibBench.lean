@@ -1,5 +1,9 @@
-import JsonLibSmoke
-import ConLeche.Driver.CheckMain
+module
+
+public import JsonLibSmoke
+public import ConLeche.Driver.CheckMain
+
+@[expose] public section
 
 open ConLeche
 open ConLeche.Frontend
