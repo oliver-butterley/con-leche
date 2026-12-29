@@ -50,11 +50,33 @@ partial def toConLecheJson {d : JsonLib.Doc} (n : d.Node) : Option ConLeche.Json
       return (← key.str?.toOption, ← toConLecheJson value)
     return .obj pairs
 
-def decodeLineWithJsonLib (line : ByteArray) : Option LineRec := do
+@[inline] private def twoFields (value : ConLeche.Json) (first second : String) :
+    Option (ConLeche.Json × ConLeche.Json) :=
+  match value with
+  | .obj [(k₁, v₁), (k₂, v₂)] =>
+    if k₁ == first && k₂ == second then some (v₁, v₂)
+    else if k₁ == second && k₂ == first then some (v₂, v₁)
+    else none
+  | _ => none
+
+/-- Recognize exactly the two objects required by the ordinary app schema.
+The shared tree conversion has already decoded keys and checked numeric
+lexemes. Other shapes are handled by the ordinary schema decoder. -/
+@[inline] private def decodeAppLine (value : ConLeche.Json) : Option LineRec := do
+  let (payload, index) ← twoFields value "app" "ie"
+  let (arg, fn) ← twoFields payload "arg" "fn"
+  return .expr (← index.nat?) (.app (← fn.nat?) (← arg.nat?))
+
+def decodeConLecheJson (value : ConLeche.Json) : Option LineRec :=
+  decodeAppLine value <|> decodeLine value
+
+def decodeJsonLibTree (line : ByteArray) : Option ConLeche.Json := do
   let options : JsonLib.ReadOptions := { repeatedNames := .keepAll }
   let doc ← (JsonLib.Doc.parseBytes line options).toOption
-  let value ← toConLecheJson doc.root
-  decodeLine value
+  toConLecheJson doc.root
+
+def decodeLineWithJsonLib (line : ByteArray) : Option LineRec :=
+  (decodeJsonLibTree line).bind decodeConLecheJson
 
 def decodeLineWithConLeche (line : ByteArray) : Option LineRec :=
   let input := line ++ ByteArray.mk #[10]
@@ -86,6 +108,32 @@ def agrees (line : String) : Bool :=
 #guard agrees "{\"meta\":{\"k\":1,\"k\":2}}"
 #guard decodeLineWithJsonLib "{\"meta\":{\"k\":1,\"k\":2}}".toUTF8 == some .header
 #guard decodeLineWithConLeche "{\"meta\":{\"k\":1,\"k\":2}}".toUTF8 == some .header
+
+private def appCase (line : String) (expected : Option LineRec) : Bool :=
+  let bytes := line.toUTF8
+  let reference := (decodeJsonLibTree bytes).bind decodeLine
+  decide (decodeLineWithJsonLib bytes = expected ∧
+    reference = expected ∧ decodeLineWithConLeche bytes = expected)
+
+#guard appCase "{\"app\":{\"arg\":2,\"fn\":1},\"ie\":3}" (some (.expr 3 (.app 1 2)))
+#guard appCase "{\"app\":{\"fn\":1,\"arg\":2},\"ie\":3}" (some (.expr 3 (.app 1 2)))
+#guard appCase "{\"ie\":3,\"app\":{\"arg\":2,\"fn\":1}}" (some (.expr 3 (.app 1 2)))
+#guard appCase "{\"ie\":3,\"app\":{\"fn\":1,\"arg\":2}}" (some (.expr 3 (.app 1 2)))
+#guard appCase "{\"\\u0061pp\":{\"arg\":-0,\"f\\u006e\":18446744073709551616},\"\\u0069e\":0}"
+  (some (.expr 0 (.app 18446744073709551616 0)))
+#guard appCase "{\"bvar\":2,\"ie\":3}" (some (.expr 3 (.bvar 2)))
+#guard appCase "{\"app\":{\"arg\":2,\"fn\":1},\"ie\":3,\"\\u0069e\":3}" none
+#guard appCase "{\"app\":{\"arg\":2,\"fn\":1,\"\\u0066n\":1},\"ie\":3}" none
+#guard appCase "{\"app\":{\"arg\":2,\"arg\":1},\"ie\":3}" none
+#guard appCase "{\"app\":{\"arg\":2,\"fn\":1,\"extra\":0},\"ie\":3}" none
+#guard appCase "{\"app\":{\"arg\":2,\"fn\":1},\"ie\":3,\"extra\":0}" none
+#guard appCase "{\"app\":{\"arg\":2},\"ie\":3}" none
+#guard appCase "{\"app\":{\"arg\":2,\"fn\":1}}" none
+#guard appCase "{\"app\":{\"arg\":2,\"fn\":-1},\"ie\":3}" none
+#guard appCase "{\"app\":{\"arg\":2.0,\"fn\":1},\"ie\":3}" none
+#guard appCase "{\"app\":{\"arg\":2,\"fn\":1e0},\"ie\":3}" none
+#guard appCase "{\"app\":{\"arg\":2,\"fn\":1},\"ie\":-3}" none
+#guard appCase "{\"app\":{\"arg\":2,\"fn\":1},\"ie\":3e0}" none
 
 def lines (bytes : ByteArray) : List ByteArray :=
   let rows := bytes.data.toList.splitOn 10
