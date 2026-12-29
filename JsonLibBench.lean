@@ -2,6 +2,7 @@ module
 
 public import JsonLibSmoke
 public import ConLeche.Driver.CheckMain
+public import JsonLib.Lines
 
 @[expose] public section
 
@@ -22,15 +23,17 @@ def applyJsonLine (st : Frontend.StateD) (line : ByteArray) (lineNo : Nat) :
   | .ok (.inr verdict) => throw (verdict.toError, lineNo + 1)
   | .ok (.inl st) => pure st
 
-partial def feedLines (st : Frontend.StateD) (b : ByteArray) (start i lineNo : Nat) :
+/-- Every complete line of `b` from `start`, applied in order; the
+incomplete tail is returned. The next newline is found with JsonLib's
+`lineEnd`, which the compiled program reads 16 bytes at a time. -/
+partial def feedLines (st : Frontend.StateD) (b : ByteArray) (start lineNo : Nat) :
     Except (CheckError × Nat) (Frontend.StateD × Nat × ByteArray) := do
-  if i >= b.size then
-    return (st, lineNo, b.extract start b.size)
-  if b[i]! == 10 then
-    let st ← applyJsonLine st (b.extract start i) lineNo
-    feedLines st b (i + 1) (i + 1) (lineNo + 1)
+  let j := JsonLib.Internal.lineEnd b start
+  if j < b.size then
+    let st ← applyJsonLine st (b.extract start j) lineNo
+    feedLines st b (j + 1) (lineNo + 1)
   else
-    feedLines st b start (i + 1) lineNo
+    return (st, lineNo, b.extract start b.size)
 
 def chunkStep : BenchState → ByteArray →
     Except (Except (CheckError × Nat) ParseResultD) BenchState
@@ -38,7 +41,7 @@ def chunkStep : BenchState → ByteArray →
     if total + chunk.size ≥ USize.size then .error (.error Frontend.sizeError)
     else
       let joined := if carry.isEmpty then chunk else carry ++ chunk
-      match feedLines st joined 0 0 lineNo with
+      match feedLines st joined 0 lineNo with
       | .error e => .error (.error e)
       | .ok (st, lineNo, carry) => .ok (st, carry, lineNo, total + chunk.size)
 
