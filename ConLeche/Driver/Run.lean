@@ -38,8 +38,7 @@ the slowest five of at least 10 s, if any), the peak resident set; each `con-lec
 def printStats (err : IO.FS.Stream) (parseMs indexMs checkMs : Nat)
     (chk : PoolRep) (chkLabel : Nat → String) : IO Unit := do
   let line (l : String) : IO Unit := err.putStr s!"con-leche: stats: {l}\n"
-  let secs := ConLeche.Cached.msSecs
-  line s!"phases: parse {secs parseMs}s (index {secs indexMs}s), check {secs checkMs}s"
+  line s!"phases-ms: frontend-and-prepare={parseMs - indexMs} jobs-index={indexMs} check={checkMs}"
   line chk.line
   if let some l := chk.topLine "checks" chkLabel then line l
   if let some r ← peakRss then line s!"peak RSS {r}"
