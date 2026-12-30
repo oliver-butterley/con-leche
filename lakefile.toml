@@ -236,3 +236,13 @@ roots = ["JsonLibSmoke"]
 [[lean_exe]]
 name = "json-lib-bench"
 root = "JsonLibBenchMain"
+
+# Diagnostic: the JsonLib front end repeated, for a sampling profiler.
+[[lean_exe]]
+name = "json-lib-prof"
+root = "JsonLibProf"
+
+# Diagnostic: the JsonLib front end split into timed sub-phases.
+[[lean_exe]]
+name = "json-lib-split"
+root = "JsonLibSplit"
