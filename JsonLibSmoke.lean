@@ -24,6 +24,10 @@ deriving instance DecidableEq for LineRec
 
 namespace JsonLibSmoke
 
+/-- The options of every JsonLib path here: the reference, the fallback and the cursor (`Cursor.options`), so that
+`JsonLib.Internal.Cursor.fits` is decided on the options that the fallback uses. -/
+def readOptions : JsonLib.ReadOptions := { repeatedNames := .keepAll }
+
 /-! This is an equivalence harness, not a candidate fast parser. It parses
 each line into a JsonLib document/index, recursively makes a ConLeche.Json
 value tree through `Doc.Node` accessors, then calls the existing schema
@@ -76,7 +80,7 @@ def decodeConLecheJson (value : ConLeche.Json) : Option LineRec :=
   decodeAppLine value <|> decodeLine value
 
 def decodeJsonLibTree (line : ByteArray) : Option ConLeche.Json := do
-  let options : JsonLib.ReadOptions := { repeatedNames := .keepAll }
+  let options := readOptions
   let doc ← (JsonLib.Doc.parseBytes line options).toOption
   toConLecheJson doc.root
 
@@ -737,7 +741,7 @@ open JsonLib.Internal (TextReader TextResult skipWs stringEnd stringFromText boo
 open JsonLib.Internal.Cursor
 
 /-- The options of the reference path. -/
-def options : JsonLib.ReadOptions := { repeatedNames := .keepAll }
+def options : JsonLib.ReadOptions := readOptions
 
 @[inline] def nat : TextReader Nat := natAt
 @[inline] def nats : TextReader (List Nat) := natsAt
@@ -1057,20 +1061,20 @@ def decodeLineCursor (line : ByteArray) : Option LineRec :=
 
 /-- The first reader alone (`Fast.line?`): `none` where it defers. -/
 def decodeLineFast (line : ByteArray) : Option LineRec := do
-  let options : JsonLib.ReadOptions := { repeatedNames := .keepAll }
+  let options := readOptions
   let doc ← (JsonLib.Doc.parseBytes line options).toOption
   Fast.line? doc.root
 
 /-- The second reader alone (`Direct.line?`): `none` where it defers. -/
 def decodeLineDirect (line : ByteArray) : Option LineRec := do
-  let options : JsonLib.ReadOptions := { repeatedNames := .keepAll }
+  let options := readOptions
   let doc ← (JsonLib.Doc.parseBytes line options).toOption
   Direct.line? doc.root
 
 /-- The line through the first reader, then the second, then the tree
 path: the first that answers. -/
 def decodeLineWithJsonLib (line : ByteArray) : Option LineRec := do
-  let options : JsonLib.ReadOptions := { repeatedNames := .keepAll }
+  let options := readOptions
   let doc ← (JsonLib.Doc.parseBytes line options).toOption
   match Fast.line? doc.root with
   | some r => some r
