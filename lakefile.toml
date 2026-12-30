@@ -15,8 +15,10 @@ testDriver = "ConLecheTests"
 [[require]]
 name = "JsonLib"
 git = "https://github.com/faenuccio/lean_json_verif"
-rev = "851984785e61aa4931c12a1060bedccdfdf8ee27"
+rev = "400e52dad10aa067eeba32680470a0930bfd62b3"
 subDir = "json_lib"
+# The routines in C of JsonLib (its fast mode), as measured before JsonLib became all Lean by default.
+options = { fast = "true" }
 
 # THE SEPARATION (task #161) — the ruled lib layout, as it stands after
 # the SetR removal (user ruling 2026-09-05, "do remove the SetR tier,
