@@ -15,7 +15,7 @@ testDriver = "ConLecheTests"
 [[require]]
 name = "JsonLib"
 git = "https://github.com/faenuccio/lean_json_verif"
-rev = "3a523ee43cced67caed770b4a14da189986fb833"
+rev = "890855cccaf43593641f35da4fb33d0f493fe2a8"
 subDir = "json_lib"
 
 # THE SEPARATION (task #161) — the ruled lib layout, as it stands after
@@ -236,3 +236,8 @@ roots = ["JsonLibSmoke"]
 [[lean_exe]]
 name = "json-lib-bench"
 root = "JsonLibBenchMain"
+
+# Exploratory in-process front-end timing: the cursor reader against the fast-ms path.
+[[lean_exe]]
+name = "json-lib-frontend"
+root = "JsonLibFrontendMain"

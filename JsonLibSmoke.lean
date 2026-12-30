@@ -1,6 +1,7 @@
 module
 
 public import JsonLib.Doc
+public import JsonLib.Internal.Cursor
 public import ConLeche.Verify.Scan.Spec.Schema
 public import ConLeche.Frontend.Scan.Scanner
 
@@ -721,6 +722,339 @@ def line? (n : d.Node) : Option LineRec := do
 
 end Fast
 
+/-! ## Reading a line in one pass
+
+The cursor reader reads a line from the text itself, in one pass, with JsonLib's cursor
+(`JsonLib.Internal.Cursor`): it expects the members of each object in lean4export's order, as
+`Fast` does, but reads each value as it goes, with no document and no copy of the line. It gives
+up (`none`) on every line that `Fast` defers, and also on a name or a `binderInfo` with an
+escape, and on a number with a sign. The caller then reads that line by `decodeLineWithJsonLib`,
+so the record is the same whichever reads it. -/
+
+namespace Cursor
+
+open JsonLib.Internal (TextReader TextResult skipWs stringEnd stringFromText boolFromText lt_size)
+open JsonLib.Internal.Cursor
+
+/-- The options of the reference path. -/
+def options : JsonLib.ReadOptions := { repeatedNames := .keepAll }
+
+@[inline] def nat : TextReader Nat := natAt
+@[inline] def nats : TextReader (List Nat) := natsAt
+
+/-- `natMem`: the member `s` next, a plain natural number. -/
+@[inline] def natF {β : Type} (o : JsonLib.ReadOptions) (a : @& ByteArray) (p : USize) (first : Bool) (s : @& String)
+    (k : Nat → USize → TextResult β) : TextResult β := field nat o a p first s k
+
+@[inline] def natsF {β : Type} (o : JsonLib.ReadOptions) (a : @& ByteArray) (p : USize) (first : Bool) (s : @& String)
+    (k : List Nat → USize → TextResult β) : TextResult β := field nats o a p first s k
+
+@[inline] def boolF {β : Type} (o : JsonLib.ReadOptions) (a : @& ByteArray) (p : USize) (first : Bool) (s : @& String)
+    (k : Bool → USize → TextResult β) : TextResult β := field boolFromText o a p first s k
+
+@[inline] def strF {β : Type} (o : JsonLib.ReadOptions) (a : @& ByteArray) (p : USize) (first : Bool) (s : @& String)
+    (k : String → USize → TextResult β) : TextResult β := field stringFromText o a p first s k
+
+/-- A `binderInfo`, without escapes. -/
+@[inline] def binderInfo : TextReader BinderInfoRec := fun _ a i =>
+  let c := peekStr a i
+  if c == 100 then let e := stringIs a i "default"; if e = 0 then .fail else .ok .default e
+  else if c == 105 then
+    let e := stringIs a i "implicit"
+    if e ≠ 0 then .ok .implicit e
+    else let e := stringIs a i "instImplicit"; if e = 0 then .fail else .ok .instImplicit e
+  else if c == 115 then let e := stringIs a i "strictImplicit"; if e = 0 then .fail else .ok .strictImplicit e
+  else .fail
+where
+  /-- The first byte inside the string after `i`. -/
+  peekStr (a : @& ByteArray) (i : USize) : UInt8 :=
+    let j := JsonLib.Internal.skipWs a i + 1
+    if h : j < a.usize then a.uget j (lt_size h) else 0
+
+/-! ### Payloads -/
+
+def app : TextReader ExprRec := fun o a i =>
+  obj a i fun p => natF o a p true "arg" fun x p => natF o a p false "fn" fun f p => close a p (.app f x)
+
+@[inline] def binder {β : Type} (o : JsonLib.ReadOptions) (a : @& ByteArray) (i : USize)
+    (k : Nat → BinderInfoRec → Nat → Nat → β) : TextResult β :=
+  obj a i fun p =>
+  field binderInfo o a p true "binderInfo" fun bi p =>
+  natF o a p false "body" fun b p =>
+  natF o a p false "name" fun n p =>
+  natF o a p false "type" fun t p =>
+  close a p (k n bi t b)
+
+def forallE : TextReader ExprRec := fun o a i => binder o a i fun n bi t b => .forallE n bi t b
+def lam : TextReader ExprRec := fun o a i => binder o a i fun n bi t b => .lam n bi t b
+
+def const : TextReader ExprRec := fun o a i =>
+  obj a i fun p => natF o a p true "name" fun n p => natsF o a p false "us" fun us p => close a p (.const n us)
+
+def letE : TextReader ExprRec := fun o a i =>
+  obj a i fun p =>
+  natF o a p true "body" fun b p =>
+  natF o a p false "name" fun n p =>
+  optField boolFromText o a p false "nondep" fun nd p _ =>
+  natF o a p false "type" fun t p =>
+  natF o a p false "value" fun x p =>
+  close a p (.letE n t x b (nd.getD false))
+
+def proj : TextReader ExprRec := fun o a i =>
+  obj a i fun p =>
+  natF o a p true "idx" fun ix p =>
+  natF o a p false "struct" fun st p =>
+  natF o a p false "typeName" fun t p =>
+  close a p (.proj t ix st)
+
+def strName : TextReader NameRec := fun o a i =>
+  obj a i fun p => natF o a p true "pre" fun pre p => strF o a p false "str" fun x p => close a p (.str pre x)
+
+def numName : TextReader NameRec := fun o a i =>
+  obj a i fun p => natF o a p true "i" fun x p => natF o a p false "pre" fun pre p => close a p (.num pre x)
+
+def natPair : TextReader (Nat × Nat) := fun o a i =>
+  match nats o a i with
+  | .ok [x, y] e => .ok (x, y) e
+  | _ => .fail
+
+/-- A `natVal` literal: a string of decimal digits with no escape, as `Fast.natVal?` reads it. -/
+def natVal : TextReader Nat := fun _ a i =>
+  let j := JsonLib.Internal.skipWs a i
+  if h : j < a.usize then
+    if a.uget j (lt_size h) = 0x22 then
+      let v := stringEnd a (j + 1) false
+      let e := (v / 2).toUSize
+      if i < e ∧ v % 2 = 0 then
+        let s := (j + 1).toNat
+        let t := v / 2 - 1
+        if s < t then
+          match Direct.digitsFrom a s t 0 with
+          | some x => .ok x e
+          | none => .fail
+        else .fail
+      else .fail
+    else .fail
+  else .fail
+
+/-! ### Declarations -/
+
+/-- `levelParams`, `name`, `type`, after a value. -/
+@[inline] def cv {β : Type} (o : JsonLib.ReadOptions) (a : @& ByteArray) (p : USize) (first : Bool)
+    (k : CVRec → USize → TextResult β) : TextResult β :=
+  natsF o a p first "levelParams" fun ls p =>
+  natF o a p false "name" fun n p =>
+  natF o a p false "type" fun t p =>
+  k ⟨n, ls, t⟩ p
+
+def hints : TextReader HintsRec := fun o a i =>
+  let c := peek a i
+  if c == 0x22 then
+    let e := stringIs a i "abbrev"
+    if e ≠ 0 then .ok .abbrev e
+    else let e := stringIs a i "opaque"; if e = 0 then .fail else .ok .opaque e
+  else obj a i fun p => natF o a p true "regular" fun n p => close a p (.regular n)
+
+def defn : TextReader DeclRec := fun o a i =>
+  obj a i fun p =>
+  optField nats o a p true "all" fun _ p first =>
+  optField hints o a p first "hints" fun h p first =>
+  natsF o a p first "levelParams" fun ls p =>
+  natF o a p false "name" fun n p =>
+  strF o a p false "safety" fun safety p =>
+  natF o a p false "type" fun t p =>
+  natF o a p false "value" fun x p =>
+  close a p (.defn ⟨n, ls, t⟩ x (h.getD (.regular 0)) safety)
+
+def thm : TextReader DeclRec := fun o a i =>
+  obj a i fun p =>
+  optField nats o a p true "all" fun _ p first =>
+  cv o a p first fun c p =>
+  natF o a p false "value" fun x p =>
+  close a p (.thm c x)
+
+def opaq : TextReader DeclRec := fun o a i =>
+  obj a i fun p =>
+  optField nats o a p true "all" fun _ p first =>
+  boolF o a p first "isUnsafe" fun u p =>
+  cv o a p false fun c p =>
+  natF o a p false "value" fun x p =>
+  close a p (.opaq c x u)
+
+def axiom_ : TextReader DeclRec := fun o a i =>
+  obj a i fun p => boolF o a p true "isUnsafe" fun u p => cv o a p false fun c p => close a p (.ax c u)
+
+def quot : TextReader DeclRec := fun o a i =>
+  obj a i fun p => strF o a p true "kind" fun k p => cv o a p false fun c p => close a p (.quot c k)
+
+def rule : TextReader RuleRec := fun o a i =>
+  obj a i fun p =>
+  natF o a p true "ctor" fun c p =>
+  natF o a p false "nfields" fun n p =>
+  natF o a p false "rhs" fun r p =>
+  close a p ⟨c, n, r⟩
+
+def indCtor : TextReader IndCtorRec := fun o a i =>
+  obj a i fun p =>
+  optField nat o a p true "cidx" fun ci p first =>
+  optField nat o a p first "induct" fun ind p first =>
+  boolF o a p first "isUnsafe" fun u p =>
+  natsF o a p false "levelParams" fun ls p =>
+  natF o a p false "name" fun n p =>
+  natF o a p false "numFields" fun nf p =>
+  natF o a p false "numParams" fun np p =>
+  natF o a p false "type" fun t p =>
+  close a p { cv := ⟨n, ls, t⟩, isUnsafe := u, numFields := nf, numParams := np, cidx := ci, induct := ind }
+
+def indRec : TextReader IndRecRec := fun o a i =>
+  obj a i fun p =>
+  natsF o a p true "all" fun all p =>
+  boolF o a p false "isUnsafe" fun u p =>
+  boolF o a p false "k" fun k p =>
+  natsF o a p false "levelParams" fun ls p =>
+  natF o a p false "name" fun n p =>
+  natF o a p false "numIndices" fun ni p =>
+  natF o a p false "numMinors" fun nmi p =>
+  natF o a p false "numMotives" fun nmo p =>
+  natF o a p false "numParams" fun np p =>
+  field (listAt rule) o a p false "rules" fun rs p =>
+  natF o a p false "type" fun t p =>
+  close a p { cv := ⟨n, ls, t⟩, isUnsafe := u, k, numIndices := ni, numMinors := nmi,
+              numMotives := nmo, numParams := np, rules := rs, all }
+
+def indType : TextReader IndTypeRec := fun o a i =>
+  obj a i fun p =>
+  natsF o a p true "all" fun all p =>
+  natsF o a p false "ctors" fun cs p =>
+  optField boolFromText o a p false "hasEta" fun hasEta p _ =>
+  optField boolFromText o a p false "hasLargeElim" fun hasLargeElim p _ =>
+  optField boolFromText o a p false "hasProjections" fun hasProjections p _ =>
+  optField boolFromText o a p false "isImpredicative" fun isImpredicative p _ =>
+  optField boolFromText o a p false "isK" fun isK p _ =>
+  boolF o a p false "isRec" fun isRec p =>
+  optField boolFromText o a p false "isReflexive" fun _ p _ =>
+  boolF o a p false "isUnsafe" fun u p =>
+  natsF o a p false "levelParams" fun ls p =>
+  natF o a p false "name" fun n p =>
+  natF o a p false "numIndices" fun ni p =>
+  natF o a p false "numNested" fun nn p =>
+  natF o a p false "numParams" fun np p =>
+  natF o a p false "type" fun t p =>
+  close a p { cv := ⟨n, ls, t⟩, ctors := cs, isRec, isUnsafe := u, numIndices := ni,
+              numNested := nn, numParams := np, all, isImpredicative, isK, hasProjections,
+              hasEta, hasLargeElim }
+
+def inductive_ : TextReader DeclRec := fun o a i =>
+  obj a i fun p =>
+  optField nats o a p true "all" fun _ p first =>
+  field (listAt indCtor) o a p first "ctors" fun cs p =>
+  optField boolFromText o a p false "isUnsafe" fun _ p _ =>
+  field (listAt indRec) o a p false "recs" fun rs p =>
+  field (listAt indType) o a p false "types" fun ts p =>
+  close a p (.ind ts cs rs)
+
+/-! ### Lines -/
+
+/-- The value of the member `n` of an expression line, as a record. -/
+def exprPayload (o : JsonLib.ReadOptions) (a : @& ByteArray) (n : Name) : TextResult ExprRec :=
+  let v := n.value
+  let c := n.head a
+  if c == 97 then (if n.is a "app" then app o a v else .fail)                                -- a
+  else if c == 108 then                                                                       -- l
+    if n.is a "lam" then lam o a v else if n.is a "letE" then letE o a v else .fail
+  else if c == 102 then (if n.is a "forallE" then forallE o a v else .fail)                  -- f
+  else if c == 99 then (if n.is a "const" then const o a v else .fail)                       -- c
+  else if c == 98 then (if n.is a "bvar" then (nat.map .bvar) o a v else .fail)              -- b
+  else if c == 115 then                                                                       -- s
+    if n.is a "sort" then (nat.map .sort) o a v
+    else if n.is a "strVal" then (stringFromText.map .strVal) o a v
+    else .fail
+  else if c == 112 then (if n.is a "proj" then proj o a v else .fail)                        -- p
+  else if c == 110 then (if n.is a "natVal" then (natVal.map .natVal) o a v else .fail)      -- n
+  else .fail
+
+def levelPayload (o : JsonLib.ReadOptions) (a : @& ByteArray) (n : Name) : TextResult LevelRec :=
+  let v := n.value
+  if n.is a "succ" then (nat.map .succ) o a v
+  else if n.is a "max" then (natPair.map fun (u, w) => .max u w) o a v
+  else if n.is a "imax" then (natPair.map fun (u, w) => .imax u w) o a v
+  else if n.is a "param" then (nat.map .param) o a v
+  else .fail
+
+def namePayload (o : JsonLib.ReadOptions) (a : @& ByteArray) (n : Name) : TextResult NameRec :=
+  let v := n.value
+  if n.is a "str" then strName o a v
+  else if n.is a "num" then numName o a v
+  else .fail
+
+/-- The record of a declaration, the one member `n` of its line. -/
+def declPayload (o : JsonLib.ReadOptions) (a : @& ByteArray) (n : Name) : TextResult DeclRec :=
+  let v := n.value
+  if n.is a "def" then defn o a v
+  else if n.is a "thm" then thm o a v
+  else if n.is a "inductive" then inductive_ o a v
+  else if n.is a "opaque" then opaq o a v
+  else if n.is a "axiom" then axiom_ o a v
+  else if n.is a "quot" then quot o a v
+  else .fail
+
+/-- `r`, then `k`. -/
+@[inline] def andThen {α β : Type} (r : TextResult α) (k : α → USize → TextResult β) : TextResult β :=
+  match r with
+  | .ok x e => k x e
+  | .fail => .fail
+
+/-- The kind of a line whose payload has the name `n`: 0 an expression, 1 a level, 2 a name,
+3 a declaration; 4 for anything else. Decided by the first byte and the length only; the
+payload readers compare the whole name. -/
+@[inline] def kindOf (a : @& ByteArray) (n : Name) : UInt8 :=
+  let c := n.head a
+  let l := n.length
+  if c == 115 then (if l == 3 then 2 else if l == 4 && a.get! (n.start + 1).toNat == 117 then 1 else 0)
+  else if c == 110 then (if l == 3 then 2 else 0)
+  else if c == 109 || (c == 105 && l == 4) then 1
+  else if c == 112 then (if l == 5 then 1 else 0)
+  else if c == 100 || c == 116 || c == 105 || c == 111 || c == 113 then 3
+  else if c == 97 then (if l == 5 then 3 else 0)
+  else 0
+
+/-- A line read in one pass, as `Fast.line?` reads it from the document. -/
+def line : TextReader LineRec := fun o a i =>
+  obj a i fun p =>
+  let n := keyAt a p true
+  if n.value = 0 then .fail else
+  if n.length == 2 && n.head a == 105 then
+    -- the index first: `ie`, `il` or `in`
+    let c := a.get! (n.start + 1).toNat
+    match nat o a n.value with
+    | .fail => .fail
+    | .ok ix e =>
+      let m := keyAt a e false
+      if m.value = 0 then .fail
+      else if c == 101 then andThen (exprPayload o a m) fun x e => close a e (.expr ix x)
+      else if c == 108 then andThen (levelPayload o a m) fun x e => close a e (.level ix x)
+      else if c == 110 then andThen (namePayload o a m) fun x e => close a e (.name ix x)
+      else .fail
+  else
+    let k := kindOf a n
+    if k == 0 then andThen (exprPayload o a n) fun x e => natF o a e false "ie" fun ix e => close a e (.expr ix x)
+    else if k == 1 then andThen (levelPayload o a n) fun x e => natF o a e false "il" fun ix e => close a e (.level ix x)
+    else if k == 2 then andThen (namePayload o a n) fun x e => natF o a e false "in" fun ix e => close a e (.name ix x)
+    else if k == 3 then andThen (declPayload o a n) fun x e => close a e (.decl x)
+    else .fail
+
+end Cursor
+
+/-- The cursor reader on the line of `b` from `start` to `stop` (the newline, or the end):
+`none` where it gives up. `fits` is `JsonLib.Internal.Cursor.fits` of the options and `b`. -/
+@[inline] def decodeLineCursorAt (fits : Bool) (b : @& ByteArray) (start stop : Nat) : Option LineRec :=
+  if fits then JsonLib.Internal.Cursor.line Cursor.line Cursor.options b start.toUSize stop.toUSize
+  else none
+
+/-- The cursor reader on a whole line: `none` where it gives up. -/
+def decodeLineCursor (line : ByteArray) : Option LineRec :=
+  decodeLineCursorAt (JsonLib.Internal.Cursor.fits Cursor.options line) line 0 line.size
+
 /-- The first reader alone (`Fast.line?`): `none` where it defers. -/
 def decodeLineFast (line : ByteArray) : Option LineRec := do
   let options : JsonLib.ReadOptions := { repeatedNames := .keepAll }
@@ -745,6 +1079,12 @@ def decodeLineWithJsonLib (line : ByteArray) : Option LineRec := do
   | some r => some r
   | none => (toConLecheJson doc.root).bind decodeConLecheJson
 
+/-- The cursor reader, then `decodeLineWithJsonLib` where it gives up. -/
+def decodeLineWithCursor (line : ByteArray) : Option LineRec :=
+  match decodeLineCursor line with
+  | some r => some r
+  | none => decodeLineWithJsonLib line
+
 def decodeLineWithConLeche (line : ByteArray) : Option LineRec :=
   let input := line ++ ByteArray.mk #[10]
   match scanLineFwd input 0 with
@@ -762,18 +1102,26 @@ def lines (bytes : ByteArray) : List ByteArray :=
 
 /-- Every line of the file: the JsonLib path, the tree path and the
 proved scanner give the same record, and so does each of the two direct
-readers where it answers. The result is the number of lines and the
-number the first reader deferred. -/
-def checkFile (path : System.FilePath) : IO (Nat × Nat) := do
+readers and the cursor reader where it answers; the cursor reader answers
+the same on the line inside the whole file as on the line alone. The
+result is the number of lines, the number the first reader deferred, and
+the number the cursor reader gave up on. -/
+def checkFile (path : System.FilePath) : IO (Nat × Nat × Nat) := do
   let bytes ← IO.FS.readBinFile path
+  let fits := JsonLib.Internal.Cursor.fits Cursor.options bytes
   let mut checked := 0
   let mut deferred := 0
+  let mut cursorGaveUp := 0
+  let mut pos := 0
   for line in lines bytes do
     let fastRecord := decodeLineFast line
     let directRecord := decodeLineDirect line
     let jsonLibRecord := decodeLineWithJsonLib line
     let conLecheRecord := decodeLineWithConLeche line
     let treeRecord := decodeLineViaTree line
+    let cursorRecord := decodeLineCursor line
+    let cursorInFile := decodeLineCursorAt fits bytes pos (pos + line.size)
+    let cursorPath := decodeLineWithCursor line
     if jsonLibRecord.isNone || conLecheRecord.isNone then
       throw <| IO.userError s!"parser rejected fixture line {checked + 1} of {path}"
     if jsonLibRecord != conLecheRecord then
@@ -784,15 +1132,23 @@ def checkFile (path : System.FilePath) : IO (Nat × Nat) := do
       throw <| IO.userError s!"first-reader record mismatch at line {checked + 1} of {path}"
     if directRecord.isSome && directRecord != conLecheRecord then
       throw <| IO.userError s!"second-reader record mismatch at line {checked + 1} of {path}"
+    if cursorRecord.isSome && cursorRecord != conLecheRecord then
+      throw <| IO.userError s!"cursor record mismatch at line {checked + 1} of {path}"
+    if cursorInFile != cursorRecord then
+      throw <| IO.userError s!"cursor in-file mismatch at line {checked + 1} of {path}"
+    if cursorPath != conLecheRecord then
+      throw <| IO.userError s!"cursor-path record mismatch at line {checked + 1} of {path}"
     if fastRecord.isNone then deferred := deferred + 1
+    if cursorRecord.isNone then cursorGaveUp := cursorGaveUp + 1
     checked := checked + 1
-  return (checked, deferred)
+    pos := pos + line.size + 1
+  return (checked, deferred, cursorGaveUp)
 
 def main (args : List String) : IO Unit := do
   if args.isEmpty then
     throw <| IO.userError "pass one or more NDJSON files"
   for arg in args do
-    let (n, deferred) ← checkFile arg
-    IO.println s!"{arg}: {n} lines agree ({deferred} deferred by the first reader)"
+    let (n, deferred, gaveUp) ← checkFile arg
+    IO.println s!"{arg}: {n} lines agree ({deferred} deferred by the first reader, {gaveUp} left by the cursor reader)"
 
 end JsonLibSmoke

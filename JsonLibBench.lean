@@ -13,35 +13,49 @@ namespace JsonLibBench
 
 abbrev BenchState := Frontend.StateD × ByteArray × Nat × Nat
 
-def applyJsonLine (st : Frontend.StateD) (line : ByteArray) (lineNo : Nat) :
-    Except (CheckError × Nat) Frontend.StateD := do
-  let r ← match JsonLibSmoke.decodeLineWithJsonLib line with
-    | some r => pure r
-    | none => throw (.invalid "JsonLib line decoder rejected input", lineNo + 1)
+@[inline] def applyRecord (st : Frontend.StateD) (r : LineRec) (lineNo : Nat) :
+    Except (CheckError × Nat) Frontend.StateD :=
   match Frontend.applyLine st r lineNo with
   | .error msg => throw (.invalid msg, lineNo + 1)
   | .ok (.inr verdict) => throw (verdict.toError, lineNo + 1)
   | .ok (.inl st) => pure st
 
+def applyJsonLine (st : Frontend.StateD) (line : ByteArray) (lineNo : Nat) :
+    Except (CheckError × Nat) Frontend.StateD := do
+  let r ← match JsonLibSmoke.decodeLineWithJsonLib line with
+    | some r => pure r
+    | none => throw (.invalid "JsonLib line decoder rejected input", lineNo + 1)
+  applyRecord st r lineNo
+
+/-- The line of `b` from `start` to `j`: read by the cursor reader in place, or, where it gives
+up, copied and read by `applyJsonLine`. -/
+@[inline] def applyLineAt (fits : Bool) (st : Frontend.StateD) (b : @& ByteArray) (start j lineNo : Nat) :
+    Except (CheckError × Nat) Frontend.StateD :=
+  match JsonLibSmoke.decodeLineCursorAt fits b start j with
+  | some r => applyRecord st r lineNo
+  | none => applyJsonLine st (b.extract start j) lineNo
+
 /-- Every complete line of `b` from `start`, applied in order; the
 incomplete tail is returned. The next newline is found with JsonLib's
 `lineEnd`, which the compiled program reads 16 bytes at a time. -/
-partial def feedLines (st : Frontend.StateD) (b : ByteArray) (start lineNo : Nat) :
+partial def feedLines (fits : Bool) (st : Frontend.StateD) (b : ByteArray) (start lineNo : Nat) :
     Except (CheckError × Nat) (Frontend.StateD × Nat × ByteArray) := do
   let j := JsonLib.Internal.lineEnd b start
   if j < b.size then
-    let st ← applyJsonLine st (b.extract start j) lineNo
-    feedLines st b (j + 1) (lineNo + 1)
+    let st ← applyLineAt fits st b start j lineNo
+    feedLines fits st b (j + 1) (lineNo + 1)
   else
     return (st, lineNo, b.extract start b.size)
 
-def chunkStep : BenchState → ByteArray →
+/-- One chunk; the cursor reader is tried on its lines if `cursor`. -/
+def chunkStep (cursor : Bool) : BenchState → ByteArray →
     Except (Except (CheckError × Nat) ParseResultD) BenchState
   | (st, carry, lineNo, total), chunk =>
     if total + chunk.size ≥ USize.size then .error (.error Frontend.sizeError)
     else
       let joined := if carry.isEmpty then chunk else carry ++ chunk
-      match feedLines st joined 0 lineNo with
+      let fits := cursor && JsonLib.Internal.Cursor.fits JsonLibSmoke.Cursor.options joined
+      match feedLines fits st joined 0 lineNo with
       | .error e => .error (.error e)
       | .ok (st, lineNo, carry) => .ok (st, carry, lineNo, total + chunk.size)
 
@@ -50,10 +64,13 @@ def chunkFinish (s : BenchState) : Except (CheckError × Nat) ParseResultD := do
   let st ← if carry.isEmpty then pure st else applyJsonLine st carry lineNo
   return ParseResultD.ofState st
 
-def parseFile (path : System.FilePath) : IO (Except (CheckError × Nat) ParseResultD) :=
+/-- The file read line by line: by the cursor reader where it answers if `cursor` (the default),
+and otherwise by `applyJsonLine`, the path of fast-ms. -/
+def parseFile (path : System.FilePath) (cursor : Bool := true) :
+    IO (Except (CheckError × Nat) ParseResultD) :=
   ConLeche.foldChunks path Frontend.chunkSize
     ((Frontend.StateD.init.markLinear, .empty, 0, 0) : BenchState)
-    chunkStep chunkFinish
+    (chunkStep cursor) chunkFinish
 
 def run (path : String) : IO UInt8 := do
   let t0 ← IO.monoMsNow
