@@ -279,8 +279,9 @@ increasing order, and ends at the object's end, has seen each key of the
 object once and no other key.
 
 Declaration lines (`def`, `thm`, `opaque`, `axiom`, `quot`, `inductive`),
-literal lines (`natVal`, `strVal`) and the `meta` header are read here
-too. -/
+literal lines (`natVal`, `strVal`) are read here too. The `meta` header
+is deferred: the tree path reads its whole object, and refuses a fraction
+or a lone surrogate inside it, which this reader would not see. -/
 
 namespace Fast
 
@@ -700,7 +701,6 @@ def single (k v : d.Node) : Option LineRec :=
   else if k.isString "opaque" then (opaq? v).map .decl
   else if k.isString "axiom" then (axiom? v).map .decl
   else if k.isString "quot" then (quot? v).map .decl
-  else if k.isString "meta" then (if v.code == kObject then some .header else none)
   else none
 
 /-- A line read in lean4export's order, or `none` to defer. -/
