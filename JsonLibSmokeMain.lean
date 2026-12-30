@@ -59,10 +59,102 @@ private def directCases : Array Bool := #[
   directCase "{\"il\":2}" none
 ]
 
+/-- The JsonLib path, the tree path and the proved scanner give the same
+answer; it is a record exactly when `accepted`; and the first reader
+(`Fast.line?`) answers exactly when `fast`, with that record. -/
+private def fastCase (line : String) (fast accepted : Bool) : Bool :=
+  let bytes := line.toUTF8
+  let r := decodeLineWithConLeche bytes
+  decide (decodeLineWithJsonLib bytes = r ∧ decodeLineViaTree bytes = r) &&
+    r.isSome == accepted &&
+    (decodeLineFast bytes).isSome == fast &&
+    (!fast || decide (decodeLineFast bytes = r))
+
+private def ctorJ : String :=
+  "{\"cidx\":0,\"induct\":1,\"isUnsafe\":false,\"levelParams\":[],\"name\":2,\"numFields\":0,\"numParams\":0,\"type\":1}"
+private def recJ : String :=
+  "{\"all\":[1],\"isUnsafe\":false,\"k\":false,\"levelParams\":[6],\"name\":5,\"numIndices\":0,\"numMinors\":1,\"numMotives\":1,\"numParams\":0,\"rules\":[{\"ctor\":2,\"nfields\":0,\"rhs\":24}],\"type\":21}"
+private def typeJ : String :=
+  "{\"all\":[1],\"ctors\":[2],\"isRec\":false,\"isReflexive\":false,\"isUnsafe\":false,\"levelParams\":[],\"name\":1,\"numIndices\":0,\"numNested\":0,\"numParams\":0,\"type\":0}"
+
+private def fastCases : Array Bool := #[
+  -- the order lean4export writes
+  fastCase "{\"app\":{\"arg\":2,\"fn\":1},\"ie\":3}" true true,
+  fastCase "{\"ie\":3,\"app\":{\"arg\":2,\"fn\":1}}" true true,
+  fastCase "{\"forallE\":{\"binderInfo\":\"implicit\",\"body\":3,\"name\":2,\"type\":1},\"ie\":4}" true true,
+  fastCase "{\"ie\":4,\"lam\":{\"binderInfo\":\"strictImplicit\",\"body\":3,\"name\":2,\"type\":1}}" true true,
+  fastCase "{\"const\":{\"name\":7,\"us\":[1,2]},\"ie\":5}" true true,
+  fastCase "{\"bvar\":0,\"ie\":6}" true true,
+  fastCase "{\"ie\":6,\"sort\":2}" true true,
+  fastCase "{\"ie\":7,\"letE\":{\"body\":1,\"name\":2,\"nondep\":true,\"type\":3,\"value\":4}}" true true,
+  fastCase "{\"ie\":7,\"letE\":{\"body\":1,\"name\":2,\"type\":3,\"value\":4}}" true true,
+  fastCase "{\"ie\":8,\"proj\":{\"idx\":0,\"struct\":5,\"typeName\":9}}" true true,
+  fastCase "{\"ie\":9,\"natVal\":\"00123456789012345678901234567890\"}" true true,
+  fastCase "{\"ie\":9,\"strVal\":\"a\\u00e9\\\"b\"}" true true,
+  fastCase "{\"in\":3,\"str\":{\"pre\":1,\"str\":\"x\\ty\"}}" true true,
+  fastCase "{\"in\":3,\"num\":{\"i\":4,\"pre\":1}}" true true,
+  fastCase "{\"il\":2,\"succ\":1}" true true,
+  fastCase "{\"il\":2,\"max\":[1,0]}" true true,
+  fastCase "{\"il\":2,\"imax\":[1,0]}" true true,
+  fastCase "{\"il\":2,\"param\":4}" true true,
+  fastCase "{\"meta\":{\"exporter\":{\"name\":\"lean4export\"},\"k\":1,\"k\":2}}" true true,
+  fastCase "{\"def\":{\"all\":[1],\"hints\":\"abbrev\",\"levelParams\":[2],\"name\":1,\"safety\":\"safe\",\"type\":3,\"value\":4}}" true true,
+  fastCase "{\"def\":{\"all\":[1],\"hints\":{\"regular\":7},\"levelParams\":[],\"name\":1,\"safety\":\"unsafe\",\"type\":3,\"value\":4}}" true true,
+  fastCase "{\"def\":{\"levelParams\":[],\"name\":1,\"safety\":\"safe\",\"type\":3,\"value\":4}}" true true,
+  fastCase "{\"def\":{\"hints\":\"opaque\",\"levelParams\":[],\"name\":1,\"safety\":\"partial\",\"type\":3,\"value\":4}}" true true,
+  fastCase "{\"thm\":{\"all\":[83],\"levelParams\":[6],\"name\":83,\"type\":377,\"value\":448}}" true true,
+  fastCase "{\"thm\":{\"levelParams\":[],\"name\":83,\"type\":377,\"value\":448}}" true true,
+  fastCase "{\"opaque\":{\"all\":[1],\"isUnsafe\":true,\"levelParams\":[],\"name\":1,\"type\":2,\"value\":3}}" true true,
+  fastCase "{\"axiom\":{\"isUnsafe\":false,\"levelParams\":[4],\"name\":1,\"type\":2}}" true true,
+  fastCase "{\"quot\":{\"kind\":\"lift\",\"levelParams\":[4,5],\"name\":1,\"type\":2}}" true true,
+  fastCase ("{\"inductive\":{\"ctors\":[" ++ ctorJ ++ "],\"recs\":[" ++ recJ ++ "],\"types\":[" ++ typeJ ++ "]}}") true true,
+  fastCase ("{\"inductive\":{\"all\":[1],\"ctors\":[],\"isUnsafe\":false,\"recs\":[],\"types\":[" ++ typeJ ++ "]}}") true true,
+  fastCase "{\"inductive\":{\"ctors\":[{\"isUnsafe\":false,\"levelParams\":[],\"name\":2,\"numFields\":0,\"numParams\":0,\"type\":1}],\"recs\":[],\"types\":[]}}" true true,
+  fastCase "{\"inductive\":{\"ctors\":[],\"recs\":[],\"types\":[{\"all\":[1],\"ctors\":[],\"hasEta\":false,\"hasLargeElim\":true,\"hasProjections\":false,\"isImpredicative\":false,\"isK\":true,\"isRec\":false,\"isUnsafe\":false,\"levelParams\":[],\"name\":1,\"numIndices\":0,\"numNested\":0,\"numParams\":0,\"type\":0}]}}" true true,
+  -- other orders: deferred, the same record
+  fastCase "{\"app\":{\"fn\":1,\"arg\":2},\"ie\":3}" false true,
+  fastCase "{\"thm\":{\"name\":83,\"levelParams\":[6],\"type\":377,\"value\":448}}" false true,
+  fastCase ("{\"inductive\":{\"types\":[" ++ typeJ ++ "],\"ctors\":[],\"recs\":[]}}") false true,
+  fastCase "{\"inductive\":{\"ctors\":[],\"recs\":[],\"types\":[{\"all\":[1],\"ctors\":[],\"isRec\":false,\"isUnsafe\":false,\"hasEta\":false,\"levelParams\":[],\"name\":1,\"numIndices\":0,\"numNested\":0,\"numParams\":0,\"type\":0}]}}" false true,
+  -- numbers the first reader leaves to the others
+  fastCase "{\"ie\":6,\"sort\":-0}" false true,
+  fastCase "{\"il\":2,\"param\":1234567890123456789}" false true,
+  fastCase "{\"ie\":1234567890123456789,\"bvar\":0}" false true,
+  fastCase "{\"il\":2,\"param\":123456789012345678}" true true,
+  fastCase "{\"ie\":9,\"natVal\":\"\\u0031\"}" false true,
+  fastCase "{\"ie\":4,\"l\\u0061m\":{\"binderInfo\":\"default\",\"body\":3,\"name\":2,\"type\":1}}" false true,
+  -- not lines
+  fastCase "{\"app\":{\"arg\":1,\"arg\":2,\"fn\":3},\"ie\":1}" false false,
+  fastCase "{\"app\":{\"arg\":1,\"fn\":3,\"fn\":3},\"ie\":1}" false false,
+  fastCase "{\"app\":{\"arg\":1,\"fn\":3},\"ie\":1,\"ie\":1}" false false,
+  fastCase "{\"app\":{\"arg\":1,\"fn\":3},\"in\":1}" false false,
+  fastCase "{\"ie\":1,\"in\":1}" false false,
+  fastCase "{\"ie\":1}" false false,
+  fastCase "{}" false false,
+  fastCase "{\"ie\":7,\"letE\":{\"body\":1,\"name\":2,\"nondep\":0,\"type\":3,\"value\":4}}" false false,
+  fastCase "{\"ie\":9,\"natVal\":\"\"}" false false,
+  fastCase "{\"ie\":9,\"natVal\":\"12a\"}" false false,
+  fastCase "{\"ie\":9,\"natVal\":12}" false false,
+  fastCase "{\"il\":2,\"max\":[1]}" false false,
+  fastCase "{\"il\":2,\"max\":[1,2,3]}" false false,
+  fastCase "{\"def\":{\"hints\":{\"regular\":1,\"regular\":1},\"levelParams\":[],\"name\":1,\"safety\":\"safe\",\"type\":3,\"value\":4}}" false false,
+  fastCase "{\"def\":{\"hints\":\"regular\",\"levelParams\":[],\"name\":1,\"safety\":\"safe\",\"type\":3,\"value\":4}}" false false,
+  fastCase "{\"def\":{\"levelParams\":[],\"name\":1,\"type\":3,\"value\":4}}" false false,
+  fastCase "{\"thm\":{\"all\":[1.5],\"levelParams\":[],\"name\":83,\"type\":377,\"value\":448}}" false false,
+  fastCase "{\"thm\":{\"levelParams\":[],\"name\":83,\"type\":377,\"value\":448},\"ie\":1}" false false,
+  fastCase "{\"axiom\":{\"isUnsafe\":0,\"levelParams\":[],\"name\":1,\"type\":2}}" false false,
+  fastCase "{\"inductive\":{\"ctors\":[],\"isUnsafe\":1,\"recs\":[],\"types\":[]}}" false false,
+  fastCase "{\"inductive\":{\"ctors\":[1],\"recs\":[],\"types\":[]}}" false false,
+  fastCase "{\"meta\":[]}" false false
+]
+
 private def checkCases : IO Unit := do
   for i in [:directCases.size] do
     unless directCases[i]! do
       throw <| IO.userError s!"JsonLib direct decoder guard {i + 1} failed"
+  for i in [:fastCases.size] do
+    unless fastCases[i]! do
+      throw <| IO.userError s!"JsonLib first-reader guard {i + 1} failed"
   let cases : Array Bool := #[
     decodeLineWithJsonLib "{\"meta\":{}}".toUTF8 == some .header,
     decodeLineWithJsonLib "{\"in\":-0,\"str\":{\"pre\":0,\"str\":\"x\"}}".toUTF8 ==
