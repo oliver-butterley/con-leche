@@ -83,7 +83,7 @@ def Input.label : Input → String
 
 /-- The monotonic clock in milliseconds, for diagnostics (`liftIO`). -/
 @[inline] def clockMs {μ : Type → Type} [CheckerIO μ] : μ Nat :=
-  CheckerIO.liftIO IO.monoMsNow
+  CheckerIO.liftIO (PhaseCounters.monoMsNow : IO Nat)
 
 /-- The input's declaration records: the stream's, by the stream parse
 (`parseStreamG`), or the closure's, by the `.olean` reader

@@ -163,6 +163,7 @@ srcDir = "tests"
 [[lean_exe]]
 name = "con-leche"
 root = "Main"
+moreLinkObjs = ["phase-counters"]
 
 # The olean reader against lean4export, record for record
 # (`tests/olean-compare.sh`).
@@ -210,3 +211,10 @@ roots = ["Fragment"]
 name = "ConLecheNative"
 roots = ["ConLeche.Kernel.NatHash"]
 precompileModules = true
+
+# Instruction and cycle counts per phase, for the diagnostic builds (`ConLeche/Driver/PhaseCounters.lean`).
+# The C compiler of the toolchain translates the file while it links.
+[[input_file]]
+name = "phase-counters"
+path = "phase-counters.c"
+text = true
