@@ -1050,9 +1050,10 @@ def line : TextReader LineRec := fun o a i =>
 end Cursor
 
 /-- The cursor reader on the line of `b` from `start` to `stop` (the newline, or the end):
-`none` where it gives up. `fits` is `JsonLib.Internal.Cursor.fits` of the options and `b`. -/
+`none` where it gives up. `fits` is `JsonLib.Internal.Cursor.fits` of the options and `b`, tested by
+the caller once for the buffer, so the line is read by `lineUnchecked`, which does not test it again. -/
 @[inline] def decodeLineCursorAt (fits : Bool) (b : @& ByteArray) (start stop : Nat) : Option LineRec :=
-  if fits then JsonLib.Internal.Cursor.line Cursor.line Cursor.options b start.toUSize stop.toUSize
+  if fits then JsonLib.Internal.Cursor.lineUnchecked Cursor.line Cursor.options b start.toUSize stop.toUSize
   else none
 
 /-- The cursor reader on a whole line: `none` where it gives up. -/
