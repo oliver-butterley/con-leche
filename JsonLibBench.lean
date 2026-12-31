@@ -77,7 +77,7 @@ def parseFile (path : System.FilePath) (cursor : Bool := true) :
 reader of `con-leche --jobs=1`) instead of JsonLib's, in this same binary, so that only the reader
 differs between the two modes. -/
 def run (path : String) (upstream : Bool := false) : IO UInt8 := do
-  let t0 ← IO.monoMsNow
+  let t0 ← Driver.PhaseCounters.monoMsNow
   let prelude ← match Frontend.builtinPreludeE with
     | .ok p => pure p
     | .error _ =>
@@ -90,9 +90,9 @@ def run (path : String) (upstream : Bool := false) : IO UInt8 := do
     return e.exitCode
   | .ok result =>
     let ⟨decls, _, _⟩ := Frontend.prepareD prelude result.decls
-    let tIndex ← IO.monoMsNow
+    let tIndex ← Driver.PhaseCounters.monoMsNow
     let J ← Driver.Jobs.build decls
-    let tParse ← IO.monoMsNow
+    let tParse ← Driver.PhaseCounters.monoMsNow
     let verdict ← Driver.checkDeclsIO .verified Cached.maxNatSizeDefault (← IO.getStderr)
       .off t0 tIndex tParse 1 J rfl
     match verdict with

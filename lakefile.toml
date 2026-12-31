@@ -224,6 +224,7 @@ precompileModules = true
 [[lean_exe]]
 name = "json-lib-smoke"
 root = "JsonLibSmokeMain"
+moreLinkObjs = ["phase-counters"]
 
 [[lean_lib]]
 name = "JsonLibBenchLib"
@@ -238,8 +239,17 @@ roots = ["JsonLibSmoke"]
 [[lean_exe]]
 name = "json-lib-bench"
 root = "JsonLibBenchMain"
+moreLinkObjs = ["phase-counters"]
 
 # Exploratory in-process front-end timing: the cursor reader against the fast-ms path.
 [[lean_exe]]
 name = "json-lib-frontend"
 root = "JsonLibFrontendMain"
+moreLinkObjs = ["phase-counters"]
+
+# Instruction and cycle counts per phase, for the diagnostic builds (`ConLeche/Driver/PhaseCounters.lean`).
+# The C compiler of the toolchain translates the file while it links.
+[[input_file]]
+name = "phase-counters"
+path = "phase-counters.c"
+text = true

@@ -2,6 +2,7 @@ module
 
 public import ConLeche.Driver.CheckPool
 public import ConLeche.Verify.Cached.StreamIndex
+public import ConLeche.Driver.PhaseCounters
 
 /-!
 # The driver: `checkDeclsIO`
@@ -36,9 +37,10 @@ def readStarts (pace : Pace) (label : String) : IO Unit := do
 /-- The end-of-run statistics (performance-only): the phase times, the check's report (`PoolRep.line`,
 the slowest five of at least 10 s, if any), the peak resident set; each `con-leche: stats:`. -/
 def printStats (err : IO.FS.Stream) (parseMs indexMs checkMs : Nat)
-    (chk : PoolRep) (chkLabel : Nat → String) : IO Unit := do
+    (chk : PoolRep) (chkLabel : Nat → String) (counters : List String := []) : IO Unit := do
   let line (l : String) : IO Unit := err.putStr s!"con-leche: stats: {l}\n"
   line s!"phases-ms: frontend-and-prepare={parseMs - indexMs} jobs-index={indexMs} check={checkMs}"
+  for l in counters do line l
   line chk.line
   if let some l := chk.topLine "checks" chkLabel then line l
   if let some r ← peakRss then line s!"peak RSS {r}"
@@ -57,7 +59,7 @@ def checkDone (err : IO.FS.Stream) (pace : Pace) (t0 tIndex tParse jobs : Nat)
     (ds : Array ConLeche.Declaration) (n : Nat) (chkRep : PoolRep)
     (failure : Option (ConLeche.CheckError × Nat)) : IO Unit := do
   let secs (ms : Nat) : String := ConLeche.Cached.msSecs ms
-  let now ← IO.monoMsNow
+  let now ← PhaseCounters.monoMsNow
   let workers := max 1 (min jobs n)
   match failure with
   | some e =>
@@ -69,6 +71,7 @@ def checkDone (err : IO.FS.Stream) (pace : Pace) (t0 tIndex tParse jobs : Nat)
   beat err pace s!"done: parse {secs (tParse - t0)}s, check {secs (now - tParse)}s, \
     {workers} worker{if workers = 1 then "" else "s"} t={secs (now - t0)}s"
   printStats err (tParse - t0) (tParse - tIndex) (now - tParse) chkRep (jobLabel ds)
+    (← PhaseCounters.lines t0 tIndex tParse now)
 
 /-- **The check phase**: every record's job at the frozen index, on `checkPool`, and what comes out
 is the proof that the fold `checkDecls` accepts the records (`ConLeche.Cached.checkDecls_of_jobs`),
