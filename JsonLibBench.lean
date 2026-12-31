@@ -3,6 +3,7 @@ module
 public import JsonLibSmoke
 public import ConLeche.Driver.CheckMain
 public import JsonLib.Lines
+public import ConLeche.Driver.StreamParse
 
 @[expose] public section
 
@@ -72,14 +73,17 @@ def parseFile (path : System.FilePath) (cursor : Bool := true) :
     ((Frontend.StateD.init.markLinear, .empty, 0, 0) : BenchState)
     (chunkStep cursor) chunkFinish
 
-def run (path : String) : IO UInt8 := do
+/-- `upstream`: the file is read by con-leche's own serial stream parse (`parseStreamG` at one job, the
+reader of `con-leche --jobs=1`) instead of JsonLib's, in this same binary, so that only the reader
+differs between the two modes. -/
+def run (path : String) (upstream : Bool := false) : IO UInt8 := do
   let t0 ← IO.monoMsNow
   let prelude ← match Frontend.builtinPreludeE with
     | .ok p => pure p
     | .error _ =>
       IO.eprintln "json-lib-bench: built-in prelude failed"
       return 3
-  let parsed ← parseFile path
+  let parsed ← if upstream then ConLeche.Driver.parseStreamG path 1 else parseFile path
   match parsed with
   | .error (e, line) =>
     IO.eprintln s!"json-lib-bench: parse error at line {line}: {e}"
@@ -102,8 +106,9 @@ def run (path : String) : IO UInt8 := do
 def runArgs (args : List String) : IO UInt32 := do
   match args with
   | [path] => return (← run path).toUInt32
+  | ["--upstream-reader", path] => return (← run path (upstream := true)).toUInt32
   | _ =>
-    IO.eprintln "usage: json-lib-bench FILE.ndjson"
+    IO.eprintln "usage: json-lib-bench [--upstream-reader] FILE.ndjson"
     return 3
 
 end JsonLibBench
