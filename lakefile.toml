@@ -242,3 +242,12 @@ root = "JsonLibBenchMain"
 [[lean_exe]]
 name = "json-lib-frontend"
 root = "JsonLibFrontendMain"
+
+[[lean_lib]]
+name = "JsonLibDerivedLib"
+roots = ["JsonLibDerived"]
+
+# Trial: the line records read by `deriving FromJson`; parity with the proved scanner.
+[[lean_exe]]
+name = "json-lib-derived-smoke"
+root = "JsonLibDerivedMain"
